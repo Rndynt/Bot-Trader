@@ -1,0 +1,9 @@
+{
+  "name": "python-bot-runner",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "python bot.py",
+    "start": "python bot.py"
+  },
+  "dependencies": {}
+}

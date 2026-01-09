@@ -9,9 +9,13 @@ from rich.panel import Panel
 from rich.layout import Layout
 from rich.text import Text
 from rich.logging import RichHandler
+from rich.prompt import Prompt
 import logging
 import time
 import talib
+import threading
+import http.server
+import socketserver
 from datetime import datetime
 
 # Setup Logging
@@ -44,6 +48,31 @@ WALLET = {
 }
 TRADES = []
 
+# --- DUMMY WEB SERVER FOR REPLIT ---
+def start_web_server():
+    PORT = 5000
+    Handler = http.server.SimpleHTTPRequestHandler
+    
+    # Create a dummy index.html if it doesn't exist
+    with open("index.html", "w") as f:
+        f.write("""
+        <!DOCTYPE html>
+        <html>
+        <head><title>Bot Running</title></head>
+        <body style="background: black; color: green; font-family: monospace; text-align: center; padding-top: 50px;">
+            <h1>TRADING BOT IS RUNNING</h1>
+            <p>Please check the <b>Shell / Terminal</b> tab to interact with the bot.</p>
+            <p>Silakan cek tab <b>Shell / Terminal</b> untuk melihat bot berjalan.</p>
+        </body>
+        </html>
+        """)
+
+    with socketserver.TCPServer(("", PORT), Handler) as httpd:
+        print(f"Web server active at port {PORT}")
+        httpd.serve_forever()
+
+# --- TRADING LOGIC ---
+
 def fetch_data(symbol, timeframe, limit):
     try:
         ohlcv = EXCHANGE.fetch_ohlcv(symbol, timeframe, limit=limit)
@@ -64,18 +93,16 @@ def calculate_linear_regression_oscillator(df):
         x = np.arange(LINREG_LENGTH)
         slope, intercept, _, _, _ = linregress(x, y)
         current_val = slope * (LINREG_LENGTH - 1) + intercept
-        lr_values[i] = current_val * -1 # Inverted as per original script logic
+        lr_values[i] = current_val * -1 
 
     df['linreg'] = lr_values
     
     linreg_values = df['linreg'].values
-    # Handle NaNs before TA-Lib
     linreg_values = np.nan_to_num(linreg_values)
     
     df['linreg_sma'] = talib.SMA(linreg_values, timeperiod=LINREG_SIGNAL_LENGTH)
     df['linreg_std'] = talib.STDDEV(linreg_values, timeperiod=LINREG_SIGNAL_LENGTH)
     
-    # Avoid division by zero
     std = df['linreg_std'].replace(0, np.nan)
     df['oscillator'] = (df['linreg'] - df['linreg_sma']) / std
     
@@ -93,11 +120,8 @@ def detect_ict_concepts(df):
     df['ob_bearish'] = False
     
     for i in range(2, len(df)):
-        # Bullish FVG
         if highs[i-2] < lows[i] and closes[i-1] > opens[i-1]: 
              df.at[i, 'fvg_bullish'] = True
-             
-        # Bearish FVG
         if lows[i-2] > highs[i] and closes[i-1] < opens[i-1]: 
              df.at[i, 'fvg_bearish'] = True
              
@@ -105,7 +129,6 @@ def detect_ict_concepts(df):
         if df.at[i, 'fvg_bullish']:
             if closes[i-2] < opens[i-2]:
                 df.at[i-2, 'ob_bullish'] = True 
-                
         if df.at[i, 'fvg_bearish']:
             if closes[i-2] > opens[i-2]:
                 df.at[i-2, 'ob_bearish'] = True
@@ -121,7 +144,6 @@ def generate_signals(df):
     osc = last_row['oscillator']
     prev_osc = prev_row['oscillator']
     
-    # Logic for signals
     signal_type = None
     
     if prev_osc > LINREG_LOWER and osc <= LINREG_LOWER:
@@ -143,7 +165,7 @@ def generate_signals(df):
 
 def execute_trade(signal_type, price):
     global WALLET
-    amount_btc = 0.001 # Fixed trade size for simulation
+    amount_btc = 0.001 
     
     if signal_type == "BUY":
         cost = amount_btc * price
@@ -211,7 +233,7 @@ def generate_market_table(df):
             row['timestamp'].strftime('%H:%M:%S'),
             f"{row['close']:.2f}",
             f"[{osc_style}]{osc_str}[/{osc_style}]",
-            f"[{ict_style}]{ict_str}[/{ict_style}]"
+            f"[{ict_style}]{ict_event}[/{ict_style}]"
         )
     return table
 
@@ -232,22 +254,16 @@ def generate_portfolio_panel(current_price):
         
     return Panel(text, title="Portfolio Simulation", border_style="blue")
 
-def run_bot():
+def run_trading_bot():
     layout = make_layout()
     layout["header"].update(Panel(f"PYTHON TRADING BOT - {SYMBOL} - {TIMEFRAME} | STRATEGY: ICT + LinReg\n[bold yellow]PRESS CTRL+C TO STOP[/bold yellow]", style="bold white on blue"))
     
-    # Initial data fetch for displaying something immediately
+    # Set initial placeholders so the screen isn't empty
+    layout["market_data"].update(Panel("[yellow]Connecting to Binance...[/yellow]", title="Market Data"))
+    layout["portfolio"].update(Panel("[yellow]Loading Wallet...[/yellow]", title="Portfolio"))
+    layout["footer"].update(Panel("System initializing...", title="System Status"))
+
     console.clear()
-    console.print(Panel.fit(
-        "[bold green]Trading Bot Starting...[/bold green]\n\n"
-        "1. Connecting to Binance (BTC/USDT)...\n"
-        "2. Calculating Linear Regression Oscillator...\n"
-        "3. Scanning for ICT Patterns (Order Blocks & FVG)...\n"
-        "4. Simulating Trades (Fake Money)...\n\n"
-        "[italic]Please wait...[/italic]",
-        title="System Boot"
-    ))
-    time.sleep(2)
     
     with Live(layout, refresh_per_second=1) as live:
         while True:
@@ -267,13 +283,10 @@ def run_bot():
                     
                     # Signal Logic
                     if signal_type:
-                        log.info(f"Signal Detected: {', '.join(signals)}")
+                        # Log to file or handling list, avoid printing to stdout which breaks TUI
+                        # log.info(...) is handled by RichHandler but might mess up layout if not careful
                         execute_trade(signal_type, price)
                     
-                    # Log Panel (Footer) - simulation of log output area
-                    # Ideally RichHandler would print to console, but in Live layout it might conflict.
-                    # We print to footer simply by updating text, or let logs print above/below if live wasn't full screen.
-                    # For now, let's just put last signal in footer
                     status_text = f"Last Check: {datetime.now().strftime('%H:%M:%S')} | Price: {current_price:.2f}"
                     if signals:
                          status_text += f" | ACTIVE SIGNAL: {signal_type}"
@@ -281,14 +294,83 @@ def run_bot():
                          status_text += " | No Signal"
                          
                     layout["footer"].update(Panel(status_text, title="System Status", style="green" if not signals else "bold yellow"))
+                else:
+                    layout["market_data"].update(Panel("[bold red]Connection Error: Unable to fetch data from Binance.[/bold red]\nRetrying...", title="Market Data"))
+                    layout["footer"].update(Panel("Connection Error", title="System Status", style="red"))
                 
-                time.sleep(10) 
+                time.sleep(5) 
             except KeyboardInterrupt:
-                log.info("Stopping bot...")
                 break
             except Exception as e:
-                log.error(f"Critical Error: {e}")
+                # Update footer with error instead of crashing layout
+                layout["footer"].update(Panel(f"Critical Error: {str(e)}", title="System Status", style="bold red"))
                 time.sleep(5)
 
+# --- MENU SYSTEM ---
+
+def show_help():
+    console.clear()
+    console.print(Panel.fit(
+        "[bold cyan]PANDUAN PENGGUNAAN / HOW TO USE[/bold cyan]\n\n"
+        "1. [bold]Aplikasi ini adalah Simulator.[/bold] Tidak menggunakan uang asli.\n"
+        "   Saldo awal: $10,000 USDT (Simulasi).\n\n"
+        "2. [bold]Tujuan Aplikasi:[/bold]\n"
+        "   - Menguji strategi 'ICT + Linear Regression' secara otomatis.\n"
+        "   - Melihat apakah strategi ini profit atau loss di pasar real-time.\n\n"
+        "3. [bold]Cara Baca Dashboard:[/bold]\n"
+        "   - [green]Hijau[/green] = Sinyal Beli (Buy) / Indikasi Bullish\n"
+        "   - [red]Merah[/red] = Sinyal Jual (Sell) / Indikasi Bearish\n"
+        "   - [blue]Portfolio[/blue] = Menunjukkan saldo simulasi Anda.\n\n"
+        "Tekan Enter untuk kembali ke menu...",
+        title="Help"
+    ))
+    input()
+
+def show_strategy():
+    console.clear()
+    console.print(Panel.fit(
+        "[bold magenta]PENJELASAN STRATEGI[/bold magenta]\n\n"
+        "[bold]1. Linear Regression Oscillator:[/bold]\n"
+        "   - Mengukur deviasi harga dari garis tren regresi.\n"
+        "   - [green]BUY[/green] saat Oscillator < -1.5 (Oversold)\n"
+        "   - [red]SELL[/red] saat Oscillator > 1.5 (Overbought)\n\n"
+        "[bold]2. ICT Concepts (Smart Money):[/bold]\n"
+        "   - [bold]FVG (Fair Value Gap):[/bold] Celah harga yang menandakan ketidakseimbangan.\n"
+        "   - [bold]Order Block (OB):[/bold] Area di mana institusi besar kemungkinan menaruh order.\n\n"
+        "Bot akan menggabungkan kedua sinyal ini untuk keputusan trading.",
+        title="Strategy Logic"
+    ))
+    input("\nTekan Enter untuk kembali...")
+
+def main_menu():
+    # Start web server for Replit health check
+    threading.Thread(target=start_web_server, daemon=True).start()
+
+    while True:
+        console.clear()
+        console.print(Panel(
+            "[bold white]PYTHON TRADING BOT SIMULATOR[/bold white]\n"
+            "[dim]v1.0 - ICT & Linear Regression Strategy[/dim]",
+            style="blue"
+        ))
+        
+        console.print("\n[1] [bold green]Jalankan Bot (Start)[/bold green]")
+        console.print("[2] Penjelasan Strategi")
+        console.print("[3] Cara Penggunaan (Help)")
+        console.print("[4] Keluar (Exit)")
+        
+        choice = Prompt.ask("\nPilih menu", choices=["1", "2", "3", "4"], default="1")
+        
+        if choice == "1":
+            run_trading_bot()
+        elif choice == "2":
+            show_strategy()
+        elif choice == "3":
+            show_help()
+        elif choice == "4":
+            console.print("Exiting...")
+            break
+
 if __name__ == "__main__":
-    run_bot()
+    main_menu()
+
