@@ -234,10 +234,20 @@ def generate_portfolio_panel(current_price):
 
 def run_bot():
     layout = make_layout()
-    layout["header"].update(Panel(f"PYTHON TRADING BOT - {SYMBOL} - {TIMEFRAME} | STRATEGY: ICT + LinReg", style="bold white on blue"))
+    layout["header"].update(Panel(f"PYTHON TRADING BOT - {SYMBOL} - {TIMEFRAME} | STRATEGY: ICT + LinReg\n[bold yellow]PRESS CTRL+C TO STOP[/bold yellow]", style="bold white on blue"))
     
     # Initial data fetch for displaying something immediately
-    log.info("Starting bot...")
+    console.clear()
+    console.print(Panel.fit(
+        "[bold green]Trading Bot Starting...[/bold green]\n\n"
+        "1. Connecting to Binance (BTC/USDT)...\n"
+        "2. Calculating Linear Regression Oscillator...\n"
+        "3. Scanning for ICT Patterns (Order Blocks & FVG)...\n"
+        "4. Simulating Trades (Fake Money)...\n\n"
+        "[italic]Please wait...[/italic]",
+        title="System Boot"
+    ))
+    time.sleep(2)
     
     with Live(layout, refresh_per_second=1) as live:
         while True:
